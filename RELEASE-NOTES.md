@@ -1,4 +1,9 @@
-# Native File Drag 0.2.1
+# Native File Drag 0.3.0
+
+- Drag the new handle on the right of a file row to export files without holding a key. Drag the file name to move files inside Obsidian.
+- The old Any drag preference now uses the handle. Explicit shortcuts still work, and new installs use the handle by default.
+
+## 0.2.1
 
 - Include selected files that have scrolled out of view. If the full selection is unavailable or includes a folder, show a notice and leave the drag to Obsidian.
 - Listen for file drags in popout windows, including windows open when the plugin is enabled, and leave inline rename gestures to Obsidian.

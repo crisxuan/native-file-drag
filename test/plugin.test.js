@@ -40,7 +40,7 @@ function loadPlugin(platform = "win32", modules = {}) {
     module,
     process: { platform },
     require: (name) => name === "obsidian"
-      ? { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting }
+      ? { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, setIcon() {} }
       : (modules[name] ?? require(name)),
   }, { filename: "main.js" });
   return { FileSystemAdapter, Plugin: module.exports, notices };
@@ -94,6 +94,15 @@ async function fixture(t, options = {}) {
     };
     const document = {
       defaultView: window,
+      createElement() {
+        return {
+          setAttribute() {},
+          addEventListener() {},
+          contains(node) { return node === this; },
+          closest(selector) { return this.parentElement?.matches(selector) ? this.parentElement : null; },
+          remove() { this.parentElement = null; },
+        };
+      },
       addEventListener(type, callback, capture) { listeners.push({ doc: this, type, callback, capture }); },
       removeEventListener(type, callback, capture) {
         const index = listeners.findIndex((listener) => listener.doc === this
@@ -103,13 +112,15 @@ async function fixture(t, options = {}) {
       },
     };
     window.document = document;
+    const classes = new Set(mounted.includes(dragged) ? ["is-selected"] : []);
+    if (config.renamingRow) classes.add("is-being-renamed");
     const row = {
       getAttribute: () => dragged,
       ownerDocument: document,
       closest: () => config.outsideExplorer ? null : explorer,
-      classList: { contains: (cls) => cls === "is-selected"
-        ? mounted.includes(dragged)
-        : cls === "is-being-renamed" && Boolean(config.renamingRow) },
+      matches: (selector) => selector === ".nav-file-title[data-path]",
+      classList: { contains: (cls) => classes.has(cls), add: (cls) => classes.add(cls), remove: (cls) => classes.delete(cls) },
+      appendChild(el) { el.parentElement = this; },
     };
     const event = {
       target: { closest: () => row, isContentEditable: Boolean(config.editable) },
@@ -128,7 +139,7 @@ async function fixture(t, options = {}) {
         fileBeingRenamed: config.renamingFile,
       },
     };
-    return { window, document, event, leaf };
+    return { window, document, event, leaf, row, listeners: () => listeners.filter((listener) => listener.doc === document) };
   }
 
   const main = createWindow(options);
@@ -154,7 +165,7 @@ async function fixture(t, options = {}) {
         getFolderByPath: (p) => (options.folders ?? []).includes(p) ? { path: p } : null,
       },
     },
-    loadData: async () => options.settings,
+    loadData: async () => options.settings ?? { trigger: "default" },
     saveData: options.saveData ?? (async (data) => { saved.push(data); }),
     addSettingTab: (tab) => { plugin.tab = tab; },
     register: (callback) => cleanup.push(callback),
@@ -171,19 +182,19 @@ test("starts in English and persists an immediately applied Chinese selection", 
   f.plugin.tab.display();
   const container = f.plugin.tab.containerEl;
   assert.equal(container.rows[0].name, "Language");
-  assert.equal(container.rows[1].value, "default");
-  assert.equal(container.rows[1].options.default, "Default (Ctrl + drag)");
+  assert.equal(container.rows[1].value, "handle");
+  assert.equal(container.rows[1].options.default, "Platform shortcut (Ctrl + drag)");
   const saveLanguage = container.rows[0].change("zh-CN");
   assert.equal(container.rows[0].name, "语言");
   assert.equal(container.rows[2].description, "原生拖拽接口可用。");
   await saveLanguage;
   assert.equal(f.saved[0].language, "zh-CN");
-  await container.rows[1].change("none");
-  assert.equal(f.saved[1].trigger, "none");
+  await container.rows[1].change("alt");
+  assert.equal(f.saved[1].trigger, "alt");
   const reloaded = await fixture(t, { settings: f.saved[1] });
   reloaded.plugin.tab.display();
   assert.equal(reloaded.plugin.tab.containerEl.rows[0].value, "zh-CN");
-  assert.equal(reloaded.plugin.tab.containerEl.rows[1].value, "none");
+  assert.equal(reloaded.plugin.tab.containerEl.rows[1].value, "alt");
   await reloaded.plugin.tab.containerEl.rows[0].change("en");
   assert.equal(reloaded.plugin.tab.containerEl.rows[0].name, "Language");
 });
@@ -191,9 +202,8 @@ test("starts in English and persists an immediately applied Chinese selection", 
 test("registers the managed drag handler only on Windows and macOS", async (t) => {
   for (const platform of ["win32", "darwin"]) {
     const f = await fixture(t, { platform });
-    assert.equal(f.listeners.length, 1);
-    assert.equal(f.listeners[0].type, "dragstart");
-    assert.equal(f.listeners[0].capture, true);
+    assert.deepEqual(f.listeners.map(({type}) => type), ["dragstart", "pointerover", "focusin"]);
+    assert.ok(f.listeners.every(({capture}) => capture));
   }
   const linux = await fixture(t, { platform: "linux" });
   assert.equal(linux.listeners.length, 0);
@@ -214,10 +224,10 @@ test("Ctrl hands the original file and embedded icon to Electron", async (t) => 
   assert.equal(fs.readFileSync(f.calls[0].file, "utf8"), "Test note\n");
 });
 
-test("macOS defaults to Option and supports an explicit Command trigger", async (t) => {
+test("the macOS platform shortcut uses Option and an explicit Command trigger still works", async (t) => {
   const f = await fixture(t, { platform: "darwin" });
   f.plugin.tab.display();
-  assert.equal(f.plugin.tab.containerEl.rows[1].options.default, "Default (Option + drag)");
+  assert.equal(f.plugin.tab.containerEl.rows[1].options.default, "Platform shortcut (Option + drag)");
   const handleDrag = f.listeners[0].callback;
   Object.assign(f.event, { altKey: false, ctrlKey: true });
   handleDrag(f.event);
@@ -260,11 +270,41 @@ test("uses the selected group only when the drag starts on a selected file", asy
   const group = await fixture(t, { selected: [FIRST, SECOND, SECOND], mounted: [FIRST] });
   group.listeners[0].callback(group.event);
   assert.deepEqual([...group.calls[0].files], group.files.map((file) => path.join(group.root, file)));
-  const single = await fixture(t, { selected: [SECOND], settings: { trigger: "none" } });
-  single.event.ctrlKey = false;
+  const single = await fixture(t, { selected: [SECOND] });
   single.listeners[0].callback(single.event);
   assert.equal(single.calls[0].file, path.join(single.root, FIRST));
   assert.equal(single.calls[0].files, undefined);
+});
+
+test("an unmodified handle drag exports files while an unmodified filename drag stays with Obsidian", async (t) => {
+  for (const [platform, settings] of [["darwin", {}], ["win32", { trigger: "none" }]]) {
+    const f = await fixture(t, { platform, settings, selected: [FIRST, SECOND], mounted: [FIRST] });
+    assert.equal(f.plugin.settings.trigger, "handle");
+    f.event.ctrlKey = f.event.altKey = false;
+    const [drag, hover] = f.listeners;
+    hover.callback(f.event);
+    const handle = f.plugin.dragDocuments.get(f.window).handle;
+    assert.equal(handle.parentElement, f.row);
+    assert.equal(handle.draggable, true);
+    drag.callback(f.event);
+    assert.equal(f.event.cancelled, undefined);
+    assert.equal(f.calls.length, 0);
+
+    f.event.target = handle;
+    drag.callback(f.event);
+    assert.deepEqual([...f.calls[0].files], [FIRST, SECOND].map((file) => path.join(f.root, file)));
+    assert.equal(f.event.cancelled, true);
+  }
+});
+
+test("a handle with an unavailable bridge does not fall through to a filename drag", async (t) => {
+  const f = await fixture(t, { noBridge: true, settings: {} });
+  f.listeners[1].callback(f.event);
+  f.event.target = f.plugin.dragDocuments.get(f.window).handle;
+  f.listeners[0].callback(f.event);
+  assert.equal(f.event.stopped, true);
+  assert.equal(f.calls.length, 0);
+  assert.match(f.notices[0], /does not expose/);
 });
 
 test("leaves mixed and unverified selections with Obsidian rather than dragging a subset", async (t) => {
@@ -290,8 +330,7 @@ test("leaves mixed and unverified selections with Obsidian rather than dragging 
 
 test("leaves text dragging and file drags during inline rename with Obsidian", async (t) => {
   for (const state of [{ editable: true }, { renamingRow: true }, { renamingFile: { path: SECOND } }]) {
-    const f = await fixture(t, { ...state, settings: { trigger: "none" } });
-    f.event.ctrlKey = false;
+    const f = await fixture(t, state);
     f.listeners[0].callback(f.event);
     assert.equal(f.calls.length, 0);
     assert.equal(f.event.cancelled, undefined);
@@ -302,7 +341,7 @@ test("leaves text dragging and file drags during inline rename with Obsidian", a
 test("uses the drag source window and its selection, and removes listeners on close and unload", async (t) => {
   const f = await fixture(t, { existingWindow: { selected: [SECOND] }, selected: [FIRST, SECOND] });
   const handle = (source) => f.listeners.find((listener) => listener.doc === source.document).callback(source.event);
-  assert.equal(f.listeners.length, 2);
+  assert.equal(f.listeners.length, 6);
   handle(f);
   handle(f.existing);
   assert.deepEqual([...f.calls[0].files], [FIRST, SECOND].map((file) => path.join(f.root, file)));
@@ -312,7 +351,7 @@ test("uses the drag source window and its selection, and removes listeners on cl
   f.leaves.push(opened.leaf);
   f.events.get("window-open")(null, opened.window);
   f.events.get("window-open")(null, opened.window);
-  assert.equal(f.listeners.length, 3);
+  assert.equal(f.listeners.length, 9);
   handle(opened);
   assert.equal(f.calls[2].file, path.join(f.root, SECOND));
   assert.deepEqual(f.remoteRequests, [f.window, f.existing.window, opened.window]);
@@ -394,7 +433,7 @@ test("preserves regular Obsidian handling if the source file or native bridge is
   missing.listeners[0].callback(missing.event);
   assert.equal(missing.event.cancelled, undefined);
   assert.match(missing.notices[0], /missing/);
-  const noBridge = await fixture(t, { noBridge: true, settings: { language: "zh-CN" } });
+  const noBridge = await fixture(t, { noBridge: true, settings: { language: "zh-CN", trigger: "default" } });
   noBridge.listeners[0].callback(noBridge.event);
   assert.equal(noBridge.event.cancelled, undefined);
   assert.match(noBridge.notices[0], /未提供原生拖拽接口/);

@@ -1,0 +1,35 @@
+.native-file-drag-handle-row {
+  position: relative;
+}
+
+.native-file-drag-handle {
+  display: none;
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  cursor: grab;
+  user-select: none;
+}
+
+.native-file-drag-handle-row:not(.is-being-renamed):is(:hover, :focus-within) > .native-file-drag-handle {
+  display: flex;
+}
+
+.native-file-drag-handle:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.native-file-drag-handle > svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}

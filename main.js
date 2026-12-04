@@ -1,6 +1,6 @@
 "use strict";
 
-const { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting } = require("obsidian");
+const { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, setIcon } = require("obsidian");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -8,6 +8,7 @@ const path = require("node:path");
 const DRAG_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAoCAYAAACfKfiZAAAAU0lEQVR4nGNgGAVowD008z+tMNEO+Pj1J9XxqANGHTDqgFEHjDpg1AFkO0C/fg3ZeHiEwKgDRh0wmgtGHTDqgNFcMOqAUQeMOmBAHDCgQzQjDgAA7TlrOdBtGoIAAAAASUVORK5CYII=";
 const EXPLORER = '.workspace-leaf-content[data-type="file-explorer"]';
 const FILE_ROW = ".nav-file-title[data-path]";
+const HANDLE_ROW_CLASS = "native-file-drag-handle-row";
 const nativeDragByWindow = new WeakMap();
 const TRIGGERS = { alt: "altKey", ctrl: "ctrlKey", shift: "shiftKey", command: "metaKey" };
 const IS_MAC = process.platform === "darwin";
@@ -17,14 +18,15 @@ const TEXT = {
   en: {
     language: "Language",
     trigger: "Drag trigger",
-    triggerDescription: "With a modifier selected, hold that key before dragging. Any drag also replaces regular Obsidian file drags.",
+    triggerDescription: "Drag the handle at the right of a file row to another app. Drag the file name to move it inside Obsidian. A modifier is optional.",
     controlHint: "On macOS, Control-click can open the context menu; try Option if it interferes.",
-    default: "Default",
+    default: "Platform shortcut",
     ctrl: IS_MAC ? "Control + drag" : "Ctrl + drag",
     alt: IS_MAC ? "Option + drag" : "Alt + drag",
     shift: "Shift + drag",
     command: "Command + drag",
-    none: "Any drag (replaces regular file drags)",
+    handle: "Drag handle only (no key needed)",
+    handleTitle: "Drag file to another app",
     check: "Check native drag support",
     ready: "The native drag interface is available.",
     unsupportedPlatform: "Native file drag is available on macOS and Windows.",
@@ -38,14 +40,15 @@ const TEXT = {
   "zh-CN": {
     language: "语言",
     trigger: "拖出方式",
-    triggerDescription: "选择修饰键后，拖拽前先按住该键。选择「直接拖出」也会接管 Obsidian 的普通文件拖拽。",
+    triggerDescription: "拖动文件条目右侧的手柄可将文件拖到其他应用；拖动文件名仍可在库内移动。也可以选用快捷键。",
     controlHint: "在 macOS 上，按住 Control 点按可能会打开右键菜单；如果影响拖拽，可改用 Option。",
-    default: "默认",
+    default: "平台快捷键",
     ctrl: IS_MAC ? "Control + 拖拽" : "Ctrl + 拖拽",
     alt: IS_MAC ? "Option + 拖拽" : "Alt + 拖拽",
     shift: "Shift + 拖拽",
     command: "Command + 拖拽",
-    none: "直接拖出（接管普通文件拖拽）",
+    handle: "只用拖出手柄（无需按键）",
+    handleTitle: "拖到其他应用",
     check: "检查原生拖拽支持",
     ready: "原生拖拽接口可用。",
     unsupportedPlatform: "原生文件拖出支持 macOS 和 Windows。",
@@ -59,16 +62,16 @@ const TEXT = {
 };
 
 function loadSettings(data) {
-  const trigger = data?.trigger;
-  const validTrigger = typeof trigger === "string" && (trigger === "none" || Object.hasOwn(TRIGGERS, trigger));
+  const trigger = data?.trigger === "none" ? "handle" : data?.trigger;
+  const validTrigger = typeof trigger === "string" && (trigger === "handle" || Object.hasOwn(TRIGGERS, trigger));
   return {
     language: data?.language === "zh-CN" ? "zh-CN" : "en",
-    trigger: validTrigger ? trigger : "default",
+    trigger: trigger === "default" || validTrigger ? trigger : "handle",
   };
 }
 
 function matchesTrigger(event, trigger) {
-  if (trigger === "none") return true;
+  if (trigger === "handle") return false;
   const activeKey = trigger === "default" || (trigger === "command" && !IS_MAC)
     ? DEFAULT_TRIGGER
     : trigger;
@@ -155,13 +158,13 @@ class DragSettings extends PluginSettingTab {
     const { containerEl, plugin } = this;
     const strings = plugin.strings;
     const triggerOptions = {
+      handle: strings.handle,
       default: `${strings.default} (${strings[DEFAULT_TRIGGER]})`,
       alt: strings.alt,
       ctrl: strings.ctrl,
       shift: strings.shift,
     };
     if (IS_MAC) triggerOptions.command = strings.command;
-    triggerOptions.none = strings.none;
     containerEl.empty();
 
     new Setting(containerEl)
@@ -207,6 +210,7 @@ module.exports = class NativeFileDrag extends Plugin {
     const { workspace } = this.app;
     this.dragDocuments = new Map();
     this.handleDragStart = (event) => this.onDragStart(event);
+    this.showHandle = (event) => this.onRowInteraction(event);
     this.register(() => {
       for (const window of this.dragDocuments.keys()) this.unregisterDragWindow(window);
     });
@@ -219,14 +223,45 @@ module.exports = class NativeFileDrag extends Plugin {
   registerDragDocument(document) {
     const window = document.defaultView;
     if (!window || this.dragDocuments.has(window)) return;
+    const handle = document.createElement("span");
+    handle.className = "native-file-drag-handle";
+    handle.draggable = true;
+    handle.setAttribute("role", "img");
+    setIcon(handle, "file-up");
+    // Keep pressing the handle from selecting or opening the note. Dragstart remains enabled.
+    for (const event of ["pointerdown", "mousedown", "click"]) {
+      handle.addEventListener(event, (e) => e.stopPropagation());
+    }
+    this.dragDocuments.set(window, { document, handle });
     document.addEventListener("dragstart", this.handleDragStart, true);
-    this.dragDocuments.set(window, document);
+    document.addEventListener("pointerover", this.showHandle, true);
+    document.addEventListener("focusin", this.showHandle, true);
+  }
+
+  onRowInteraction(event) {
+    if (event.target?.isContentEditable) return;
+    const row = event.target?.closest?.(FILE_ROW);
+    if (!row?.closest(EXPLORER) || row.classList.contains("is-being-renamed")) return;
+    const handle = this.dragDocuments.get(row.ownerDocument.defaultView)?.handle;
+    if (!handle) return;
+    const label = this.strings.handleTitle;
+    handle.title = label;
+    handle.setAttribute("aria-label", label);
+    if (handle.parentElement === row) return;
+    handle.parentElement?.classList.remove(HANDLE_ROW_CLASS);
+    row.classList.add(HANDLE_ROW_CLASS);
+    row.appendChild(handle);
   }
 
   unregisterDragWindow(window) {
-    const document = this.dragDocuments.get(window);
-    if (!document) return;
+    const state = this.dragDocuments.get(window);
+    if (!state) return;
+    const { document, handle } = state;
     document.removeEventListener("dragstart", this.handleDragStart, true);
+    document.removeEventListener("pointerover", this.showHandle, true);
+    document.removeEventListener("focusin", this.showHandle, true);
+    handle.parentElement?.classList.remove(HANDLE_ROW_CLASS);
+    handle.remove();
     this.dragDocuments.delete(window);
     nativeDragByWindow.delete(window);
   }
@@ -251,11 +286,21 @@ module.exports = class NativeFileDrag extends Plugin {
   }
 
   onDragStart(event) {
-    if (!matchesTrigger(event, this.settings.trigger)) return;
     const target = event.target;
     if (target?.isContentEditable) return;
     const row = target?.closest?.(FILE_ROW);
-    const explorer = row?.closest(EXPLORER);
+    if (!row) return;
+    const window = row.ownerDocument.defaultView;
+    const handle = this.dragDocuments.get(window)?.handle;
+    const fromHandle = handle?.parentElement === row && handle.contains(target);
+    if (!fromHandle && !matchesTrigger(event, this.settings.trigger)) return;
+
+    // A handle drag has no Obsidian behavior to fall back to; don't let it grab the row.
+    if (fromHandle) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    const explorer = row.closest(EXPLORER);
     if (!explorer || row.classList.contains("is-being-renamed")) return;
 
     const view = this.app.workspace.getLeavesOfType("file-explorer")
@@ -278,7 +323,6 @@ module.exports = class NativeFileDrag extends Plugin {
       return;
     }
 
-    const window = row.ownerDocument.defaultView;
     const nativeDrag = getNativeDrag(window);
     if (!nativeDrag) {
       new Notice(this.strings.bridgeUnavailable);
@@ -286,8 +330,10 @@ module.exports = class NativeFileDrag extends Plugin {
     }
 
     // Cancel the HTML drag before starting the native drag so both don't run together.
-    event.preventDefault();
-    event.stopImmediatePropagation();
+    if (!fromHandle) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
     const { contents, icon } = nativeDrag;
     try {
       const item = { file: files[0], icon };
