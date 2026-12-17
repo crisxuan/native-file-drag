@@ -14,6 +14,7 @@ const SECOND = "2026-11/second.md";
 function loadPlugin(platform = "win32", modules = {}) {
   const notices = [];
   class FileSystemAdapter {}
+  class MarkdownView {}
   class Plugin {}
   class PluginSettingTab {}
   class Notice {
@@ -32,7 +33,19 @@ function loadPlugin(platform = "win32", modules = {}) {
       });
       return this;
     }
+    addToggle(configure) {
+      const row = this;
+      configure({
+        setValue(value) { row.value = value; return this; },
+        onChange(callback) { row.change = callback; return this; },
+      });
+      return this;
+    }
     addButton() { return this; }
+  }
+  function setTooltip(el, title) {
+    el.setAttribute?.("aria-label", title);
+    el.title = title;
   }
 
   const module = { exports: {} };
@@ -40,10 +53,10 @@ function loadPlugin(platform = "win32", modules = {}) {
     module,
     process: { platform },
     require: (name) => name === "obsidian"
-      ? { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, setIcon() {} }
+      ? { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, setIcon() {}, setTooltip }
       : (modules[name] ?? require(name)),
   }, { filename: "main.js" });
-  return { FileSystemAdapter, Plugin: module.exports, notices };
+  return { FileSystemAdapter, MarkdownView, Plugin: module.exports, notices };
 }
 
 async function fixture(t, options = {}) {
@@ -181,6 +194,69 @@ async function fixture(t, options = {}) {
   if (existing) leaves.unshift(existing.leaf);
   const events = new Map();
   const cleanup = [];
+  const reveals = [];
+  const commandReveals = [];
+  let activeLeaf;
+  let fileExplorerEnabled = options.fileExplorerEnabled !== false;
+
+  function createMarkdownLeaf(document, file) {
+    const view = new runtime.MarkdownView();
+    let actionCount = 0;
+    Object.assign(view, {
+      file: file ? { path: file, basename: path.basename(file, path.extname(file)), name: path.basename(file) } : null,
+      containerEl: { contains: (action) => view.action === action },
+      addAction(_icon, title, click) {
+        actionCount++;
+        const captureListeners = new Map();
+        const bubbleListeners = new Map();
+        const add = (map, type, handler) => {
+          const list = map.get(type) ?? [];
+          list.push(handler);
+          map.set(type, list);
+        };
+        const action = {
+          id: actionCount,
+          ownerDocument: document,
+          title,
+          ariaLabel: title,
+          blurred: 0,
+          click,
+          setAttribute(name, value) {
+            if (name === "aria-label") this.ariaLabel = value;
+          },
+          blur() { this.blurred++; },
+          addEventListener(type, handler, capture) {
+            add(capture ? captureListeners : bubbleListeners, type, handler);
+            this[type] = handler;
+            if (type === "mousedown") this.capturesMouseDown = Boolean(capture);
+          },
+          // Mirror Chromium WHATWG target dispatch: capture listeners run before bubble listeners.
+          dispatch(type, event) {
+            let immediateStopped = false;
+            const origStopImmediate = event.stopImmediatePropagation?.bind(event);
+            event.stopImmediatePropagation = () => {
+              immediateStopped = true;
+              origStopImmediate?.();
+            };
+            for (const list of [captureListeners.get(type) ?? [], bubbleListeners.get(type) ?? []]) {
+              for (const handler of list) {
+                if (immediateStopped) return;
+                handler(event);
+              }
+            }
+          },
+          remove() { view.action = null; },
+        };
+        // Mirror Obsidian's real view.addAction bubble mousedown preventDefault() listener.
+        add(bubbleListeners, "mousedown", (event) => event.preventDefault());
+        view.action = action;
+        return action;
+      },
+    });
+    const leaf = { view };
+    leaves.push(leaf);
+    return leaf;
+  }
 
   const dragManager = {
     draggable: null,
@@ -191,21 +267,33 @@ async function fixture(t, options = {}) {
   };
   const saved = [];
   const plugin = new runtime.Plugin();
-  Object.assign(plugin, {
-    app: {
-      dragManager,
-      workspace: {
-        containerEl: { ownerDocument: main.document },
-        on(name, callback) { events.set(name, callback); return name; },
-        iterateAllLeaves(callback) { leaves.forEach(callback); },
-        getLeavesOfType: () => leaves,
-      },
-      vault: {
-        adapter,
-        getFileByPath: (p) => [...files, ...(options.extra ?? [])].includes(p) ? { path: p, basename: path.basename(p, path.extname(p)), name: path.basename(p) } : null,
-        getFolderByPath: (p) => (options.folders ?? []).includes(p) ? { path: p } : null,
-      },
+  const app = {
+    dragManager,
+    workspace: {
+      containerEl: { ownerDocument: main.document },
+      on(name, callback) { events.set(name, callback); return name; },
+      iterateAllLeaves(callback) { leaves.forEach(callback); },
+      getLeavesOfType: () => leaves,
+      setActiveLeaf(leaf) { activeLeaf = leaf; },
     },
+    commands: {
+      executeCommandById(command) { commandReveals.push([command, activeLeaf]); },
+    },
+    vault: {
+      adapter,
+      getFileByPath: (p) => [...files, ...(options.extra ?? [])].includes(p) ? { path: p, basename: path.basename(p, path.extname(p)), name: path.basename(p) } : null,
+      getFolderByPath: (p) => (options.folders ?? []).includes(p) ? { path: p } : null,
+    },
+  };
+  if (!options.noInternalPlugins) {
+    app.internalPlugins = {
+      getEnabledPluginById: (id) => id === "file-explorer" && fileExplorerEnabled
+        ? { revealInFolder: (file) => reveals.push(file) }
+        : null,
+    };
+  }
+  Object.assign(plugin, {
+    app,
     loadData: async () => options.settings ?? { trigger: "default" },
     saveData: options.saveData ?? (async (data) => { saved.push(data); }),
     addSettingTab: (tab) => { plugin.tab = tab; },
@@ -215,7 +303,10 @@ async function fixture(t, options = {}) {
   await plugin.onload();
   plugin.tab.containerEl = { rows: [], empty() { this.rows = []; } };
   return { root, files, calls, ...main, existing, leaves, events, cleanup, createWindow, remoteRequests, iconDecodes,
-    icon, saved, listeners, plugin, dragManager, notices: runtime.notices };
+    icon, saved, listeners, plugin, dragManager, reveals, commandReveals, createMarkdownLeaf,
+    getActiveLeaf: () => activeLeaf,
+    setFileExplorerEnabled: (enabled) => { fileExplorerEnabled = enabled; },
+    notices: runtime.notices };
 }
 
 test("starts in English and persists an immediately applied Chinese selection", async (t) => {
@@ -225,9 +316,10 @@ test("starts in English and persists an immediately applied Chinese selection", 
   assert.equal(container.rows[0].name, "Language");
   assert.equal(container.rows[1].value, "default");
   assert.equal(container.rows[1].options.default, "Handle + platform shortcut (Ctrl + drag)");
+  assert.equal(container.rows[2].value, true);
   const saveLanguage = container.rows[0].change("zh-CN");
   assert.equal(container.rows[0].name, "语言");
-  assert.equal(container.rows[2].description, "原生拖拽接口可用。");
+  assert.equal(container.rows[3].description, "原生拖拽接口可用。");
   await saveLanguage;
   assert.equal(f.saved[0].language, "zh-CN");
   await container.rows[1].change("none");
@@ -236,6 +328,7 @@ test("starts in English and persists an immediately applied Chinese selection", 
   reloaded.plugin.tab.display();
   assert.equal(reloaded.plugin.tab.containerEl.rows[0].value, "zh-CN");
   assert.equal(reloaded.plugin.tab.containerEl.rows[1].value, "none");
+  assert.equal(reloaded.plugin.tab.containerEl.rows[2].value, true);
   await reloaded.plugin.tab.containerEl.rows[0].change("en");
   assert.equal(reloaded.plugin.tab.containerEl.rows[0].name, "Language");
 });
@@ -265,6 +358,104 @@ test("Ctrl hands the original file and embedded icon to Electron", async (t) => 
   assert.equal(f.calls[0].icon, f.icon);
   assert.equal(f.calls[0].files, undefined);
   assert.equal(fs.readFileSync(f.calls[0].file, "utf8"), "Test note\n");
+});
+
+test("the note header action reveals its own file on click, exports on drag, and updates cleanly", async (t) => {
+  const f = await fixture(t, {
+    platform: "darwin",
+    settings: { trigger: "handle" },
+    existingWindow: { selected: [FIRST, SECOND] },
+  });
+  const emptyLeaf = f.createMarkdownLeaf(f.document, null);
+  const mainLeaf = f.createMarkdownLeaf(f.document, FIRST);
+  const popoutLeaf = f.createMarkdownLeaf(f.existing.document, FIRST);
+  f.events.get("layout-change")();
+  assert.equal(emptyLeaf.view.action, undefined);
+  assert.ok(mainLeaf.view.action);
+
+  const { action } = popoutLeaf.view;
+  assert.equal(action.draggable, true);
+  assert.equal(action.capturesMouseDown, true);
+
+  // Capture mousedown preempts Obsidian's bubble mousedown preventDefault() on primary press.
+  const primaryPress = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
+  action.dispatch("mousedown", primaryPress);
+  assert.equal(primaryPress.defaultPrevented, false);
+
+  // Secondary clicks still reach Obsidian's default mousedown handler.
+  const secondaryPress = Object.assign(new Event("mousedown", { cancelable: true }), { button: 2 });
+  action.dispatch("mousedown", secondaryPress);
+  assert.equal(secondaryPress.defaultPrevented, true);
+
+  // Clicking reveals view.file directly via File Explorer without mutating activeLeaf.
+  action.click({ detail: 1 });
+  assert.equal(f.reveals.length, 1);
+  assert.equal(f.reveals[0].path, FIRST);
+  assert.equal(f.getActiveLeaf(), undefined);
+  assert.equal(action.blurred, 1);
+  assert.equal(f.calls.length, 0);
+
+  // When File Explorer core plugin is disabled, click does not mutate activeLeaf or call commands.
+  f.setFileExplorerEnabled(false);
+  action.click({ detail: 1 });
+  assert.equal(f.reveals.length, 1);
+  assert.equal(f.commandReveals.length, 0);
+  assert.equal(f.getActiveLeaf(), undefined);
+  f.setFileExplorerEnabled(true);
+
+  // Switching files keeps the existing action and drags the current file via its own window + dragManager.
+  popoutLeaf.view.file = { path: SECOND, basename: "second", name: "second.md" };
+  f.events.get("file-open")();
+  assert.equal(popoutLeaf.view.action, action);
+  const event = f.existing.event;
+  Object.assign(event, { altKey: false, ctrlKey: false });
+  action.dragstart(event);
+  action.click({ detail: 1 });
+  assert.equal(f.reveals.length, 1);
+  assert.equal(action.blurred, 3);
+  assert.deepEqual(f.remoteRequests, [f.existing.window]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].file, path.join(f.root, SECOND));
+  assert.equal(f.calls[0].files, undefined);
+  assert.equal(f.dragManager.draggable.type, "file");
+  assert.equal(f.dragManager.draggable.file.path, SECOND);
+
+  // Next pointerdown resets drag suppression so click works again (keyboard click keeps focus).
+  action.pointerdown();
+  action.click({ detail: 0 });
+  assert.equal(f.reveals.length, 2);
+  assert.equal(f.reveals[1].path, SECOND);
+  assert.equal(action.blurred, 3);
+
+  // Language change updates tooltip in place without rebuilding the DOM button.
+  const originalId = action.id;
+  await f.plugin.saveSettings({ language: "zh-CN" });
+  assert.equal(popoutLeaf.view.action, action);
+  assert.equal(action.id, originalId);
+  assert.match(action.ariaLabel, /文件列表/);
+
+  // Toggling headerButton off removes buttons; toggling back on restores them.
+  await f.plugin.saveSettings({ headerButton: false });
+  assert.equal(popoutLeaf.view.action, null);
+  assert.equal(mainLeaf.view.action, null);
+  await f.plugin.saveSettings({ headerButton: true });
+  assert.ok(popoutLeaf.view.action);
+  assert.ok(mainLeaf.view.action);
+
+  // Closing a leaf or unloading the plugin cleans up header actions.
+  f.leaves.splice(f.leaves.indexOf(popoutLeaf), 1);
+  f.events.get("layout-change")();
+  assert.equal(popoutLeaf.view.action, null);
+  for (const clean of f.cleanup) clean();
+  assert.equal(mainLeaf.view.action, null);
+});
+
+test("the note header action falls back to executeCommandById when internalPlugins is unavailable", async (t) => {
+  const f = await fixture(t, { platform: "darwin", noInternalPlugins: true });
+  const leaf = f.createMarkdownLeaf(f.document, FIRST);
+  f.events.get("layout-change")();
+  leaf.view.action.click({ detail: 1 });
+  assert.deepEqual(f.commandReveals, [["file-explorer:reveal-active-file", leaf]]);
 });
 
 test("the macOS platform shortcut uses Option and an explicit Command trigger still works", async (t) => {

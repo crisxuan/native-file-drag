@@ -1,5 +1,6 @@
 # Native File Drag 0.3.1
 
+- Add a native file drag button to Markdown note headers (click to reveal in File Explorer, drag to export the `.md` file; works across split and pop-out windows, and can be toggled in Settings).
 - Bridge Obsidian's `dragManager` during native drags so dropping a dragged file back onto another folder or editor inside Obsidian still moves the file or inserts a link (including in **Direct drag** mode), while automatically clearing state for external drops from Finder / File Explorer.
 - Fix handle dragging by intercepting `dragstart` whenever the handle is pressed (including when Chromium retargets the parent file row) and keeping the handle visible while pressed so pointer movement across the sidebar edge cannot cancel it.
 - Default to **Handle + platform shortcut** so both the right-side handle and Option (macOS) / Ctrl (Windows) work out of the box, and restore the **Direct drag** option.

@@ -1,6 +1,6 @@
 "use strict";
 
-const { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, setIcon } = require("obsidian");
+const { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, setIcon, setTooltip } = require("obsidian");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -29,6 +29,9 @@ const TEXT = {
     handle: "Drag handle only (no filename shortcut)",
     none: "Direct drag (export outside, move inside Obsidian)",
     handleTitle: "Drag from here to send the original file",
+    headerButton: "Note header button",
+    headerButtonDescription: "Show a button in Markdown note headers to reveal the note in File Explorer on click or drag the real file out.",
+    headerTitle: "Click to reveal note in File Explorer. Drag to another app.",
     check: "Check native drag support",
     ready: "The native drag interface is available.",
     unsupportedPlatform: "Native file drag is available on macOS and Windows.",
@@ -52,6 +55,9 @@ const TEXT = {
     handle: "只用拖出手柄（禁用文件名快捷键）",
     none: "直接拖出（拖出到外部，库内仍可移动）",
     handleTitle: "拖住此处，将原始文件拖到其他应用",
+    headerButton: "笔记顶栏按钮",
+    headerButtonDescription: "在 Markdown 笔记顶栏显示按钮：点击在文件列表中定位笔记，拖动直接拖出真实文件。",
+    headerTitle: "点击在文件列表中显示笔记，或拖到其他应用。",
     check: "检查原生拖拽支持",
     ready: "原生拖拽接口可用。",
     unsupportedPlatform: "原生文件拖出支持 macOS 和 Windows。",
@@ -71,6 +77,7 @@ function loadSettings(data) {
   return {
     language: data?.language === "zh-CN" ? "zh-CN" : "en",
     trigger: validTrigger ? trigger : "default",
+    headerButton: data?.headerButton !== false,
   };
 }
 
@@ -266,6 +273,13 @@ class DragSettings extends PluginSettingTab {
         .onChange((trigger) => plugin.saveSettings({ trigger })));
 
     new Setting(containerEl)
+      .setName(strings.headerButton)
+      .setDesc(strings.headerButtonDescription)
+      .addToggle((toggle) => toggle
+        .setValue(plugin.settings.headerButton)
+        .onChange((headerButton) => plugin.saveSettings({ headerButton })));
+
+    new Setting(containerEl)
       .setName(strings.check)
       .setDesc(plugin.getSupportMessage())
       .addButton((button) => button.setButtonText(strings.check).onClick(() => {
@@ -283,6 +297,7 @@ module.exports = class NativeFileDrag extends Plugin {
     if (!IS_SUPPORTED) return;
     const { workspace } = this.app;
     this.dragDocuments = new Map();
+    this.headerActions = new Map();
     this.activeNativeDrag = null;
     this.handleDragStart = (event) => this.onDragStart(event);
     this.showHandle = (event) => this.onRowInteraction(event);
@@ -294,11 +309,94 @@ module.exports = class NativeFileDrag extends Plugin {
     this.register(() => {
       this.endActiveNativeDrag();
       for (const window of this.dragDocuments.keys()) this.unregisterDragWindow(window);
+      this.clearHeaderActions();
     });
     this.registerEvent(workspace.on("window-open", (_workspaceWindow, window) => this.registerDragDocument(window.document)));
     this.registerEvent(workspace.on("window-close", (_workspaceWindow, window) => this.unregisterDragWindow(window)));
     this.registerDragDocument(workspace.containerEl.ownerDocument);
     workspace.iterateAllLeaves((leaf) => this.registerDragDocument(leaf.containerEl.ownerDocument));
+
+    const syncHeaderActions = () => this.syncHeaderActions();
+    this.registerEvent(workspace.on("layout-change", syncHeaderActions));
+    this.registerEvent(workspace.on("file-open", syncHeaderActions));
+    syncHeaderActions();
+  }
+
+  syncHeaderActions() {
+    if (!this.headerActions) return;
+    if (!this.settings.headerButton) {
+      this.clearHeaderActions();
+      return;
+    }
+    const { workspace } = this.app;
+    const openViews = new Set();
+    for (const leaf of workspace.getLeavesOfType("markdown")) {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView) || !view.file) continue;
+      openViews.add(view);
+      const action = this.headerActions.get(view);
+      if (action && view.containerEl.contains(action)) continue;
+      action?.remove();
+      this.headerActions.set(view, this.addHeaderAction(leaf, view));
+    }
+    for (const [view, action] of this.headerActions) {
+      if (openViews.has(view)) continue;
+      action.remove();
+      this.headerActions.delete(view);
+    }
+  }
+
+  addHeaderAction(leaf, view) {
+    let dragged = false;
+    const action = view.addAction("file-up", this.strings.headerTitle, (event) => {
+      // A cancelled browser drag may still produce a pointer click.
+      if ((dragged && event.detail !== 0) || !view.file) return;
+      if (event.detail !== 0) action.blur?.();
+      this.revealFileInExplorer(leaf, view.file);
+    });
+    action.draggable = true;
+    // Obsidian's header action cancels mousedown, which prevents Chromium from starting a drag.
+    action.addEventListener("mousedown", (event) => {
+      if (event.button === 0) event.stopImmediatePropagation();
+    }, true);
+    action.addEventListener("pointerdown", () => { dragged = false; });
+    action.addEventListener("dragstart", (event) => {
+      dragged = true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      action.blur?.();
+      const file = view.file;
+      if (file) this.startNativeDrag(action.ownerDocument.defaultView, [file.path], { sourceEl: action });
+    });
+    return action;
+  }
+
+  revealFileInExplorer(leaf, file) {
+    const internalPlugins = this.app.internalPlugins;
+    if (typeof internalPlugins?.getEnabledPluginById === "function") {
+      internalPlugins.getEnabledPluginById("file-explorer")?.revealInFolder?.(file);
+    } else if (typeof this.app.commands?.executeCommandById === "function") {
+      this.app.workspace.setActiveLeaf(leaf, { focus: false });
+      this.app.commands.executeCommandById("file-explorer:reveal-active-file");
+    }
+  }
+
+  updateHeaderActionTitles() {
+    if (!this.headerActions) return;
+    const title = this.strings.headerTitle;
+    for (const action of this.headerActions.values()) {
+      if (typeof setTooltip === "function") {
+        setTooltip(action, title);
+      } else {
+        action.setAttribute?.("aria-label", title);
+      }
+    }
+  }
+
+  clearHeaderActions() {
+    if (!this.headerActions) return;
+    for (const action of this.headerActions.values()) action.remove();
+    this.headerActions.clear();
   }
 
   registerDragDocument(document) {
@@ -415,7 +513,16 @@ module.exports = class NativeFileDrag extends Plugin {
   }
 
   saveSettings(change) {
+    const previousLanguage = this.settings.language;
+    const previousHeaderButton = this.settings.headerButton;
     this.settings = loadSettings({ ...this.settings, ...change });
+    if (this.headerActions) {
+      if (this.settings.headerButton !== previousHeaderButton) {
+        this.syncHeaderActions();
+      } else if (this.settings.language !== previousLanguage) {
+        this.updateHeaderActionTitles();
+      }
+    }
     const snapshot = this.settings;
     this.pendingSave = this.pendingSave
       .then(() => this.saveData(snapshot))
@@ -429,7 +536,7 @@ module.exports = class NativeFileDrag extends Plugin {
     return getNativeDrag(window) ? this.strings.ready : this.strings.bridgeUnavailable;
   }
 
-  beginActiveNativeDrag(resolved, row, view) {
+  beginActiveNativeDrag(resolved, sourceEl, view, window) {
     this.endActiveNativeDrag();
     const dragManager = this.app.dragManager;
     if (!dragManager || dragManager.draggable) return;
@@ -438,14 +545,14 @@ module.exports = class NativeFileDrag extends Plugin {
     const selection = view?.tree?.selectedDoms;
     const selectedEls = resolved.entries.length > 1 && typeof selection?.[Symbol.iterator] === "function"
       ? Array.from(selection, (item) => item?.selfEl || item?.el).filter(Boolean)
-      : [row];
+      : (sourceEl ? [sourceEl] : []);
     dragManager.draggable = draggable;
-    dragManager.updateSource?.(selectedEls.length ? selectedEls : [row], "is-being-dragged");
+    if (selectedEls.length) dragManager.updateSource?.(selectedEls, "is-being-dragged");
     this.activeNativeDrag = {
       draggable,
       files: resolved.files,
       dragManager,
-      window: row.ownerDocument?.defaultView ?? null,
+      window: window ?? sourceEl?.ownerDocument?.defaultView ?? null,
       cleanupTimer: null,
       cleanupTimerWindow: null,
     };
@@ -606,7 +713,11 @@ module.exports = class NativeFileDrag extends Plugin {
       new Notice(this.strings.foldersUnsupported);
       return;
     }
-    const resolved = resolveFiles(vault, paths);
+    this.startNativeDrag(window, paths, { explorerEvent: event, sourceEl: row, view });
+  }
+
+  startNativeDrag(window, paths, { explorerEvent, sourceEl, view } = {}) {
+    const resolved = resolveFiles(this.app.vault, paths);
     if (!resolved?.files.length) {
       new Notice(this.strings.fileUnavailable);
       return;
@@ -620,11 +731,11 @@ module.exports = class NativeFileDrag extends Plugin {
     }
 
     // Cancel the HTML drag before starting the native drag so both don't run together.
-    event?.preventDefault();
-    event?.stopImmediatePropagation();
+    explorerEvent?.preventDefault();
+    explorerEvent?.stopImmediatePropagation();
     const { contents, icon } = nativeDrag;
     // Populate Obsidian's dragManager so dropping back onto a vault folder or editor still works.
-    this.beginActiveNativeDrag(resolved, row, view);
+    this.beginActiveNativeDrag(resolved, sourceEl, view, window);
     try {
       const item = { file: files[0], icon };
       if (files.length > 1) item.files = files;
