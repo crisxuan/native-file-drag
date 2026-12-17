@@ -14,6 +14,7 @@ const SECOND = "2026-11/second.md";
 function loadPlugin(platform = "win32", modules = {}) {
   const notices = [];
   class FileSystemAdapter {}
+  class MarkdownView {}
   class Plugin {}
   class PluginSettingTab {}
   class Notice {
@@ -40,10 +41,10 @@ function loadPlugin(platform = "win32", modules = {}) {
     module,
     process: { platform },
     require: (name) => name === "obsidian"
-      ? { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, setIcon() {} }
+      ? { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, setIcon() {} }
       : (modules[name] ?? require(name)),
   }, { filename: "main.js" });
-  return { FileSystemAdapter, Plugin: module.exports, notices };
+  return { FileSystemAdapter, MarkdownView, Plugin: module.exports, notices };
 }
 
 async function fixture(t, options = {}) {
@@ -148,6 +149,33 @@ async function fixture(t, options = {}) {
   if (existing) leaves.unshift(existing.leaf);
   const events = new Map();
   const cleanup = [];
+  const reveals = [];
+  let activeLeaf;
+
+  function createMarkdownLeaf(document, file) {
+    const view = new runtime.MarkdownView();
+    Object.assign(view, {
+      file: { path: file },
+      containerEl: { contains: (action) => view.action === action },
+      addAction(_icon, title, click) {
+        const action = {
+          ownerDocument: document,
+          title,
+          click,
+          addEventListener(type, handler, capture) {
+            this[type] = handler;
+            if (type === "mousedown") this.capturesMouseDown = capture;
+          },
+          remove() { view.action = null; },
+        };
+        view.action = action;
+        return action;
+      },
+    });
+    const leaf = { view };
+    leaves.push(leaf);
+    return leaf;
+  }
 
   const saved = [];
   const plugin = new runtime.Plugin();
@@ -158,6 +186,10 @@ async function fixture(t, options = {}) {
         on(name, callback) { events.set(name, callback); return name; },
         iterateAllLeaves(callback) { leaves.forEach(callback); },
         getLeavesOfType: () => leaves,
+        setActiveLeaf(leaf) { activeLeaf = leaf; },
+      },
+      commands: {
+        executeCommandById(command) { reveals.push([command, activeLeaf]); },
       },
       vault: {
         adapter,
@@ -174,7 +206,7 @@ async function fixture(t, options = {}) {
   await plugin.onload();
   plugin.tab.containerEl = { rows: [], empty() { this.rows = []; } };
   return { root, files, calls, ...main, existing, leaves, events, cleanup, createWindow, remoteRequests, iconDecodes,
-    icon, saved, listeners, plugin, notices: runtime.notices };
+    icon, saved, listeners, plugin, notices: runtime.notices, reveals, createMarkdownLeaf };
 }
 
 test("starts in English and persists an immediately applied Chinese selection", async (t) => {
@@ -222,6 +254,48 @@ test("Ctrl hands the original file and embedded icon to Electron", async (t) => 
   assert.equal(f.calls[0].icon, f.icon);
   assert.equal(f.calls[0].files, undefined);
   assert.equal(fs.readFileSync(f.calls[0].file, "utf8"), "Test note\n");
+});
+
+test("the note header action reveals its own pane on click and exports its current file on drag", async (t) => {
+  const f = await fixture(t, {
+    platform: "darwin",
+    settings: { trigger: "handle" },
+    existingWindow: { selected: [FIRST, SECOND] },
+  });
+  f.createMarkdownLeaf(f.document, FIRST);
+  const leaf = f.createMarkdownLeaf(f.existing.document, FIRST);
+  f.events.get("layout-change")();
+  const { action } = leaf.view;
+  assert.equal(action.draggable, true);
+  assert.equal(action.capturesMouseDown, true);
+  const press = Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 });
+  action.mousedown(press);
+  assert.equal(press.cancelBubble, true);
+  assert.equal(press.defaultPrevented, false);
+
+  action.click({ detail: 1 });
+  assert.deepEqual(f.reveals, [["file-explorer:reveal-active-file", leaf]]);
+  assert.equal(f.calls.length, 0);
+
+  leaf.view.file = { path: SECOND };
+  f.events.get("file-open")();
+  assert.equal(leaf.view.action, action);
+  const event = f.existing.event;
+  Object.assign(event, { altKey: false, ctrlKey: false });
+  action.dragstart(event);
+  action.click({ detail: 1 });
+  assert.equal(f.reveals.length, 1);
+  assert.deepEqual(f.remoteRequests, [f.existing.window]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].file, path.join(f.root, SECOND));
+  assert.equal(f.calls[0].files, undefined);
+
+  action.pointerdown();
+  action.click({ detail: 1 });
+  assert.equal(f.reveals.length, 2);
+  f.leaves.splice(f.leaves.indexOf(leaf), 1);
+  f.events.get("layout-change")();
+  assert.equal(leaf.view.action, null);
 });
 
 test("the macOS platform shortcut uses Option and an explicit Command trigger still works", async (t) => {
