@@ -8,7 +8,7 @@
   inset-inline-end: 3px;
   top: 50%;
   transform: translateY(-50%);
-  width: 24px;
+  width: 30px;
   height: 100%;
   align-items: center;
   justify-content: center;
@@ -17,9 +17,10 @@
   background: var(--background-secondary);
   cursor: grab;
   user-select: none;
+  z-index: 1;
 }
 
-.native-file-drag-handle-row:not(.is-being-renamed):is(:hover, :focus-within) > .native-file-drag-handle {
+.native-file-drag-handle-row:not(.is-being-renamed):is(:hover, :focus-within, .native-file-drag-handle-pressed) > .native-file-drag-handle {
   display: flex;
 }
 
