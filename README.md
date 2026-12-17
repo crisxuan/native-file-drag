@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" width="124" height="124" alt="Native File Drag logo" />
+<img src="assets/logo.svg" width="116" height="116" alt="Native File Drag logo" />
 
 # Native File Drag
 
