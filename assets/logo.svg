@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <!-- Deep obsidian squircle base -->
+    <linearGradient id="bg-grad" x1="28" y1="16" x2="228" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#291D52"/>
+      <stop offset="48%" stop-color="#141224"/>
+      <stop offset="100%" stop-color="#090910"/>
+    </linearGradient>
+
+    <!-- Luminous top-left rim stroke -->
+    <linearGradient id="rim-grad" x1="24" y1="14" x2="232" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EDE9FE" stop-opacity="0.58"/>
+      <stop offset="42%" stop-color="#A78BFA" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.16"/>
+    </linearGradient>
+
+    <!-- Ambient violet core glow -->
+    <radialGradient id="aura-grad" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(136 120) rotate(52) scale(112 104)">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.48"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle crystalline facet -->
+    <linearGradient id="facet-grad" x1="20" y1="16" x2="176" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#A78BFA" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Foreground OS file card fill -->
+    <linearGradient id="file-fill" x1="88" y1="54" x2="184" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3E2C74" stop-opacity="0.96"/>
+      <stop offset="55%" stop-color="#221B42" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#151328" stop-opacity="0.98"/>
+    </linearGradient>
+
+    <!-- Foreground file card border -->
+    <linearGradient id="file-stroke" x1="82" y1="50" x2="190" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F3FF" stop-opacity="0.92"/>
+      <stop offset="52%" stop-color="#C4B5FD" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.38"/>
+    </linearGradient>
+
+    <!-- Dog-ear fold fill -->
+    <linearGradient id="fold-fill" x1="146" y1="54" x2="184" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C4B5FD" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <!-- Luminous breakout arrow -->
+    <linearGradient id="arrow-grad" x1="132" y1="98" x2="132" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#EDE9FE"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+
+    <!-- Soft bottom ambient bounce -->
+    <radialGradient id="bottom-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(128 242) scale(104 42)">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+
+    <clipPath id="squircle-clip">
+      <rect x="12" y="12" width="232" height="232" rx="56"/>
+    </clipPath>
+
+    <filter id="card-shadow" x="48" y="34" width="168" height="190" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#04030A" flood-opacity="0.65"/>
+    </filter>
+
+    <filter id="arrow-glow" x="86" y="84" width="96" height="100" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#A78BFA" flood-opacity="0.65"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle container -->
+  <g clip-path="url(#squircle-clip)">
+    <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#bg-grad)"/>
+    <!-- Ambient aura -->
+    <rect x="12" y="12" width="232" height="232" fill="url(#aura-grad)"/>
+    <!-- Subtle obsidian geometric crystal facet -->
+    <path d="M12 12 H178 L98 128 L12 198 Z" fill="url(#facet-grad)"/>
+    <!-- Subtle bottom ambient reflection -->
+    <rect x="12" y="180" width="232" height="64" fill="url(#bottom-glow)"/>
+  </g>
+
+  <!-- Crisp outer specular rim -->
+  <rect x="13" y="13" width="230" height="230" rx="55" stroke="url(#rim-grad)" stroke-width="2"/>
+
+  <!-- Recessed ghost sheet in vault (shows file lifting away) -->
+  <g transform="translate(-13 13) rotate(-5 128 128)" opacity="0.72">
+    <path d="M84 62 H138 L174 98 V182 A14 14 0 0 1 160 196 H84 A14 14 0 0 1 70 182 V76 A14 14 0 0 1 84 62 Z"
+          fill="#1B1535" fill-opacity="0.55" stroke="#A78BFA" stroke-opacity="0.34" stroke-width="2" stroke-dasharray="6 5"/>
+  </g>
+
+  <!-- Lifted foreground OS file card -->
+  <g transform="translate(8 -6)" filter="url(#card-shadow)">
+    <path d="M84 56 H142 L182 96 V182 A16 16 0 0 1 166 198 H84 A16 16 0 0 1 68 182 V72 A16 16 0 0 1 84 56 Z"
+          fill="url(#file-fill)" stroke="url(#file-stroke)" stroke-width="2.5" stroke-linejoin="round"/>
+    <!-- Folded corner -->
+    <path d="M142 56 V84 A12 12 0 0 0 154 96 H182 Z" fill="url(#fold-fill)"/>
+    <path d="M142 56 V84 A12 12 0 0 0 154 96 H182" stroke="#DDD6FE" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Bold upward export arrow (signature Native File Drag mark) -->
+    <g filter="url(#arrow-glow)">
+      <path d="M125 162 V112" stroke="url(#arrow-grad)" stroke-width="10.5" stroke-linecap="round"/>
+      <path d="M102 133 L125 110 L148 133" stroke="url(#arrow-grad)" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Subtle drag-base bar beneath arrow -->
+    <rect x="103" y="174" width="44" height="5" rx="2.5" fill="#C4B5FD" fill-opacity="0.42"/>
+  </g>
+
+  <!-- Delicate breakout accent dot -->
+  <circle cx="204" cy="52" r="4.5" fill="#DDD6FE" fill-opacity="0.82"/>
+</svg>

@@ -1,32 +1,89 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="116" height="116" alt="Native File Drag logo" />
+
 # Native File Drag
 
-Drag Markdown notes and attachments from Obsidian's file explorer (or the Markdown note header button) to Finder, File Explorer, and other apps that accept files. Hover over a file and drag the **file with an up arrow** on the right to another app, or click/drag the same icon in a note's header to reveal it in File Explorer or export the `.md` file directly. Drag the **file name** to a folder to move it inside Obsidian. Neither gesture needs a key. To drag several files out, select them first and use the handle on one of the selected files.
+**Drag real files out of Obsidian — to Finder, File Explorer, AI chats, and any desktop app.**
 
-[简体中文说明](README.zh-CN.md)
+[![Desktop tests](https://github.com/crisxuan/native-file-drag/actions/workflows/test.yml/badge.svg)](https://github.com/crisxuan/native-file-drag/actions/workflows/test.yml)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-7c3aed)
+![Obsidian](https://img.shields.io/badge/Obsidian-1.15.1%2B-8b5cf6)
+![License](https://img.shields.io/badge/license-MIT-4f46e5)
 
-## Install the preview
+**English** &nbsp;·&nbsp; [简体中文](README.zh-CN.md)
 
-1. Download the [manual install ZIP](../../releases/latest) and extract the `native-file-drag` folder into `<vault>/.obsidian/plugins/`. The folder contains `main.js`, `manifest.json`, and `styles.css`.
-2. In Obsidian desktop 1.15.1 or later, open **Settings → Community plugins**, refresh the installed plugins list, and enable **Native File Drag**.
-3. If you installed the Windows File Drag or local macOS preview, disable it before enabling Native File Drag. Reapply any custom drag trigger in the new plugin's settings.
+<br />
+
+<img src="assets/promo.webp" width="100%" alt="Native File Drag promo showcase" />
+
+</div>
+
+---
+
+## Why Native File Drag?
+
+By default, dragging a note out of Obsidian drops an `obsidian://open?vault=...` URI link instead of the actual file. External apps like AI assistants, Slack, browsers, Finder, and File Explorer receive plain text — not an attachment.
+
+| Action | Default Obsidian | With Native File Drag |
+| --- | --- | --- |
+| Drag note to AI chat / Slack / Browser | Pastes `obsidian://open?...` text link | Attaches the real `.md` or media file |
+| Drag note to Finder / File Explorer | Not accepted as a file | Copies the original file natively |
+| Multi-select & drag out | Link list only | Exports all selected files together |
+| Drag filename onto a vault folder | Moves file inside Obsidian | Still moves file inside Obsidian |
+
+---
+
+## Features
+
+- **Right-Side Drag Handle** — Hover any file in Obsidian's File Explorer and grab the subtle **file-up** icon on the right to export the original file without holding any key.
+- **Note Header Button** — Every Markdown note header (including split panes and pop-out windows) gets a matching icon: **click** to reveal the note in File Explorer, or **drag** to hand off the `.md` file directly. Can be toggled off in Settings.
+- **Move Inside, Export Outside** — Drag filenames to organize folders inside your vault as usual. Even in **Direct drag** mode, dropping a dragged file back onto a vault folder or editor bridges Obsidian's `dragManager` to move the file or insert a link.
+- **Virtual-List Batch Export** — Select multiple files and drag them together from any selected row's handle; files scrolled out of view stay included. Folders or unverified partial selections are safely rejected with a notice.
+- **Vault-Safe & Zero Dependencies** — Resolves real filesystem paths before OS handoff, rejects symlinks/junctions pointing outside the vault, runs 100% locally with no telemetry, no account, and zero npm dependencies.
+
+---
+
+## Installation
+
+1. Download the [latest manual install ZIP](../../releases/latest) and extract the `native-file-drag` folder into `<your-vault>/.obsidian/plugins/`. Confirm it contains `main.js`, `manifest.json`, and `styles.css`.
+2. In **Obsidian Desktop 1.15.1+**, open **Settings → Community plugins**, refresh installed plugins, and enable **Native File Drag**.
+3. If you previously installed `Windows File Drag` or an earlier local macOS preview, disable the old plugin first and reapply any custom trigger preferences.
+
+---
 
 ## Settings
 
-- **Language** defaults to English. Select **简体中文** to switch the settings and notices to Simplified Chinese.
-- **Drag trigger** defaults to **Handle + platform shortcut** (drag the right-side handle without keys, or hold Option on macOS / Ctrl on Windows while dragging the file name). Choose **Direct drag** to export files to other apps when dragging any file name while still letting drops onto folders or editors inside Obsidian move files or insert links. Choose **Drag handle only** to disable filename shortcuts. On macOS, Control-click can open the context menu; use Option if it interferes.
-- **Note header button** adds a **file with an up arrow** icon to Markdown note headers (including split and pop-out windows). Click it to reveal the note in File Explorer, or drag it to export the note file. Can be turned off in Settings.
-- **Check native drag support** shows whether Obsidian exposes the interface the plugin needs. The receiving app controls what it does with the file.
+| Setting | Options & Behavior |
+| --- | --- |
+| **Language** | `English` (default) or `简体中文` — switches settings, tooltips, and notices immediately. |
+| **Drag trigger** | **Handle + platform shortcut** *(default)*: drag the right-side handle with no keys, or hold `Option` (macOS) / `Ctrl` (Windows) while dragging a filename.<br>**Direct drag**: plain filename drags export real files outside while still allowing internal folder moves & editor link drops (recommended primarily on macOS; on Windows, OS `DoDragDrop` blocks the renderer during drag so **Handle + Ctrl** is recommended for seamless internal moves).<br>**Drag handle only**: disables filename shortcuts.<br>**Custom modifier**: `Option/Alt`, `Control/Ctrl`, `Shift`, or `Command` (macOS). On macOS, Control-click may open the context menu — use `Option` if it interferes. |
+| **Note header button** | Show or hide the reveal/drag button in Markdown note headers (enabled by default). |
+| **Check native drag support** | Verifies whether the current Obsidian desktop host exposes the required Electron native drag bridge. |
 
-## Compatibility and data access
+---
 
-Selected files can be dragged together even when some have scrolled out of view. If the selection includes a folder or the plugin cannot read the full selection, it shows a notice instead of exporting a partial selection. Deselect folders or clear the selection to try again. Inline rename gestures stay with Obsidian.
+## Compatibility & Privacy
 
-This preview uses Obsidian's file explorer internals and an Electron bridge provided by the desktop host. Both may change in an Obsidian update. The [automated tests](https://github.com/crisxuan/native-file-drag/actions) exercise both platforms using a simulated Electron interface.
+- **Supported platforms**: Obsidian Desktop `1.15.1+` on **macOS** and **Windows** (Linux hides unavailable drag controls cleanly).
+- **Inline rename safe**: Drag gestures while renaming a file stay with Obsidian.
+- **Host internals notice**: Uses Obsidian's file explorer / `dragManager` internals and Electron's `webContents.startDrag` bridge; behavior may evolve with future Obsidian updates. Receiving apps control how dropped files are handled.
+- **Local only**: Stores only your plugin settings (`language`, `trigger`, `headerButton`) in the vault's plugin configuration. No network requests, no telemetry.
 
-The plugin checks that each selected file resolves within the vault before passing its path to the operating system. It stores the language and trigger in the vault's plugin configuration. All processing happens locally. Native File Drag has no telemetry or account requirement.
+---
 
 ## Development
 
-Run `npm test` with Node.js 22 or later. There are no npm dependencies. The root `main.js` is the readable source and the exact release file. It includes the drag icon.
+Requires **Node.js 22+** (zero npm dependencies):
 
-Native File Drag is an independent project distributed under the [MIT license](LICENSE). See the [Electron native drag documentation](https://www.electronjs.org/docs/latest/tutorial/native-file-drag-drop/) for the platform API.
+```bash
+npm test
+```
+
+The root [`main.js`](main.js) is both the readable source and the exact release artifact (including the embedded drag icon). The [GitHub Actions workflow](.github/workflows/test.yml) tests both macOS and Windows behaviors with a simulated Electron bridge.
+
+---
+
+<div align="center">
+  <sub>Independent project distributed under the <a href="LICENSE">MIT License</a> · Powered by <a href="https://www.electronjs.org/docs/latest/tutorial/native-file-drag-drop/">Electron Native File Drag &amp; Drop</a></sub>
+</div>
